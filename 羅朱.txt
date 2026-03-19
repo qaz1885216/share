@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>研究室走廊 - 多小隊版</title>
+    <style>
+        :root { --bg: #121212; --card: #1e1e1e; --p1: #ff5252; --p2: #448aff; --p3: #69f0ae; --p4: #ffd740; }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); color: #fff; display: flex; flex-direction: column; align-items: center; padding: 10px; margin: 0; }
+        
+        .room-info { background: #333; padding: 8px 15px; border-radius: 20px; font-size: 0.8rem; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; }
+        .change-room { color: #448aff; text-decoration: underline; cursor: pointer; }
+
+        .player-selector { display: flex; gap: 6px; margin-bottom: 15px; background: #2a2a2a; padding: 10px; border-radius: 12px; width: 100%; max-width: 360px; justify-content: center; }
+        .p-radio { display: none; }
+        .p-label { flex: 1; text-align: center; padding: 10px 0; border-radius: 6px; cursor: pointer; font-size: 0.8rem; font-weight: bold; opacity: 0.3; border: 2px solid transparent; }
+        .p-radio:checked + .p-label { opacity: 1; border-color: #fff; }
+        .l1 { background: var(--p1); color: #000; }
+        .l2 { background: var(--p2); color: #000; }
+        .l3 { background: var(--p3); color: #000; }
+        .l4 { background: var(--p4); color: #000; }
+
+        .grid { display: grid; grid-template-columns: 40px repeat(4, 1fr); gap: 5px; background: var(--card); padding: 10px; border-radius: 12px; width: 100%; max-width: 360px; }
+        .door-btn { height: 50px; background: #333; border: none; color: #666; border-radius: 6px; font-size: 1.1rem; cursor: pointer; }
+        .door-btn.p1 { background: var(--p1); color: #000; font-weight: bold; }
+        .door-btn.p2 { background: var(--p2); color: #000; font-weight: bold; }
+        .door-btn.p3 { background: var(--p3); color: #000; font-weight: bold; }
+        .door-btn.p4 { background: var(--p4); color: #000; font-weight: bold; }
+        
+        .floor-label { display: flex; align-items: center; justify-content: center; color: #888; font-size: 0.85rem; font-weight: bold; }
+        .header { font-size: 0.7rem; text-align: center; color: #555; padding-bottom: 5px; }
+        .status { margin-bottom: 5px; font-size: 0.7rem; color: #00ff00; }
+        .btn-group { margin-top: 15px; display: flex; gap: 8px; width: 100%; max-width: 360px; }
+        button.action { flex: 1; background: #444; color: #ddd; border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-size: 0.9rem; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h3 style="margin: 5px 0;">研究室走廊 紀錄器</h3>
+    
+    <div class="room-info">
+        <span>小隊：<b id="room-display">...</b></span>
+        <span class="change-room" onclick="switchRoom()">切換小隊</span>
+    </div>
+
+    <div class="status" id="status">📡 正在進入小隊頻道...</div>
+
+    <div class="player-selector">
+        <input type="radio" name="p" id="p1" value="1" class="p-radio" checked><label for="p1" class="p-label l1">P1 紅</label>
+        <input type="radio" name="p" id="p2" value="2" class="p-radio"><label for="p2" class="p-label l2">P2 藍</label>
+        <input type="radio" name="p" id="p3" value="3" class="p-radio"><label for="p3" class="p-label l3">P3 綠</label>
+        <input type="radio" name="p" id="p4" value="4" class="p-radio"><label for="p4" class="p-label l4">P4 黃</label>
+    </div>
+
+    <div class="grid" id="grid">
+        <div class="header">層</div><div class="header">1</div><div class="header">2</div><div class="header">3</div><div class="header">4</div>
+    </div>
+
+    <div class="btn-group">
+        <button class="action" onclick="generateOutput()">複製格式</button>
+        <button class="action" onclick="resetDB()" style="background:#422; color:#f88;">清空</button>
+    </div>
+
+    <script>
+        // --- 設定與變數 ---
+        const urlParams = new URLSearchParams(window.location.search);
+        let roomName = urlParams.get('room') || 'default'; // 預設房間名
+        document.getElementById('room-display').innerText = roomName;
+//改這邊
+        const DB_BASE_URL = `https:/.asia-southeast1.firebasedatabase.app/rooms/${roomName}`;
+        const DB_JSON_URL = `${DB_BASE_URL}.json`;
+
+        let localData = Array.from({ length: 10 }, () => [0, 0, 0, 0]);
+
+        // 初始化網格
+        const grid = document.getElementById('grid');
+        for (let f = 10; f >= 1; f--) {
+            const label = document.createElement('div');
+            label.className = 'floor-label'; label.innerText = f;
+            grid.appendChild(label);
+            for (let d = 1; d <= 4; d++) {
+                const btn = document.createElement('button');
+                btn.className = 'door-btn'; btn.id = `b-${f}-${d}`; btn.innerText = d;
+                btn.onclick = () => handleToggle(f, d);
+                grid.appendChild(btn);
+            }
+        }
+
+        // 監聽連線 (SSE)
+        function startListening() {
+            const eventSource = new EventSource(DB_JSON_URL);
+            eventSource.addEventListener('put', (e) => {
+                const res = JSON.parse(e.data);
+                if (res.path === "/") {
+                    localData = res.data || Array.from({ length: 10 }, () => [0, 0, 0, 0]);
+                } else if (res.path) {
+                    const key = res.path.replace('/', '');
+                    if (localData[key]) localData[key] = res.data;
+                }
+                updateUI();
+                document.getElementById('status').innerText = `● 小隊 ${roomName} 同步中`;
+            });
+            eventSource.onerror = () => {
+                document.getElementById('status').innerText = "○ 連線異常，重試中...";
+                eventSource.close();
+                setTimeout(startListening, 3000);
+            };
+        }
+
+        async function handleToggle(f, d) {
+            const myP = parseInt(document.querySelector('input[name="p"]:checked').value);
+            const fIdx = f - 1, dIdx = d - 1;
+            
+            if (localData[fIdx][dIdx] === myP) {
+                localData[fIdx][dIdx] = 0;
+            } else {
+                const oldIdx = localData[fIdx].indexOf(myP);
+                if (oldIdx !== -1) localData[fIdx][oldIdx] = 0;
+                localData[fIdx][dIdx] = myP;
+            }
+            updateUI(); 
+
+            try {
+                await fetch(DB_JSON_URL, { method: 'PUT', body: JSON.stringify(localData) });
+            } catch (e) { console.error(e); }
+        }
+
+        function updateUI() {
+            for (let f = 1; f <= 10; f++) {
+                for (let d = 1; d <= 4; d++) {
+                    const btn = document.getElementById(`b-${f}-${d}`);
+                    const val = localData[f-1][d-1];
+                    btn.className = 'door-btn';
+                    if (val > 0) btn.classList.add(`p${val}`);
+                }
+            }
+        }
+
+        window.switchRoom = () => {
+            const newRoom = prompt("請輸入小隊名稱 (英文字母或數字):", roomName);
+            if (newRoom && newRoom !== roomName) {
+                window.location.href = `?room=${encodeURIComponent(newRoom)}`;
+            }
+        };
+
+        window.generateOutput = () => {
+            let res = `【研究室走廊 - 小隊: ${roomName}】\n`;
+            for (let p = 1; p <= 4; p++) {
+                let path = localData.map(floor => {
+                    let d = floor.indexOf(p);
+                    return d === -1 ? "?" : (d + 1);
+                });
+                res += `P${p}: ${path.slice(0,5).join('')}-${path.slice(5,10).join('')}\n`;
+            }
+            navigator.clipboard.writeText(res).then(() => alert("格式已複製！"));
+        };
+
+        window.resetDB = async () => {
+            if(confirm(`確定清空小隊 [${roomName}] 的資料？`)) {
+                localData = localData.map(() => [0,0,0,0]);
+                updateUI();
+                await fetch(DB_JSON_URL, { method: 'PUT', body: JSON.stringify(localData) });
+            }
+        };
+
+        startListening();
+    </script>
+</body>
+</html>
